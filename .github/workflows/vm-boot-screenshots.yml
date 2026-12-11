@@ -1,0 +1,165 @@
+name: VM boot screenshots
+
+on:
+  workflow_dispatch:
+    inputs:
+      source_run_id:
+        description: Successful ISO build run ID
+        required: true
+        default: '48789199204'
+        type: string
+
+permissions:
+  actions: read
+  contents: read
+
+jobs:
+  boot-iso:
+    name: Boot ISO in QEMU and capture screenshots
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+
+    steps:
+      - name: Download the built ISO artifact
+        uses: actions/download-artifact@v4
+        with:
+          name: spaceship-lite-xubuntu-24.04.5-amd64
+          github-token: ${{ github.token }}
+          repository: ${{ github.repository }}
+          run-id: ${{ inputs.source_run_id }}
+          path: ${{ runner.temp }}/spaceship-iso
+
+      - name: Install QEMU and screenshot tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install --no-install-recommends -y \
+            imagemagick \
+            qemu-system-x86 \
+            tesseract-ocr
+
+      - name: Boot the ISO and capture screenshots
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+          iso="$(find "$RUNNER_TEMP/spaceship-iso" -maxdepth 2 -type f -name '*.iso' -print -quit)"
+          if [[ -z "$iso" ]]; then
+            echo "No ISO was found in the downloaded build artifact." >&2
+            exit 1
+          fi
+
+          results="$RUNNER_TEMP/spaceship-vm-results"
+          monitor="$RUNNER_TEMP/spaceship-qemu-monitor.sock"
+          mkdir -p "$results/screenshots"
+          echo "Testing ISO: $iso"
+          sha256sum "$iso" | tee "$results/iso-sha256.txt"
+
+          qemu-system-x86_64 \
+            -machine pc,accel=tcg \
+            -cpu max \
+            -smp 2 \
+            -m 3072 \
+            -vga std \
+            -display none \
+            -monitor "unix:$monitor,server,nowait" \
+            -serial "file:$results/serial.log" \
+            -cdrom "$iso" \
+            -boot order=d \
+            -no-reboot \
+            -nic none \
+            >"$results/qemu.log" 2>&1 &
+          qemu_pid=$!
+
+          cleanup() {
+            if kill -0 "$qemu_pid" 2>/dev/null; then
+              kill "$qemu_pid" 2>/dev/null || true
+              wait "$qemu_pid" 2>/dev/null || true
+            fi
+          }
+          trap cleanup EXIT
+
+          for _ in $(seq 1 30); do
+            [[ -S "$monitor" ]] && break
+            sleep 1
+          done
+          if [[ ! -S "$monitor" ]]; then
+            echo "QEMU monitor did not become ready." >&2
+            cat "$results/qemu.log" >&2
+            exit 1
+          fi
+
+          capture_screen() {
+            local name="$1"
+            local ppm="$results/screenshots/$name.ppm"
+            local image="$results/screenshots/$name.jpg"
+            python3 - "$monitor" "$ppm" <<'PY'
+          import os
+          import socket
+          import sys
+          import time
+
+          monitor, screenshot = sys.argv[1:]
+          client = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+          client.settimeout(10)
+          client.connect(monitor)
+
+          def read_prompt():
+              data = bytearray()
+              deadline = time.monotonic() + 10
+              while time.monotonic() < deadline:
+                  chunk = client.recv(4096)
+                  if not chunk:
+                      break
+                  data.extend(chunk)
+                  if b"(qemu)" in data:
+                      return bytes(data)
+              raise TimeoutError("QEMU monitor prompt was not received")
+
+          read_prompt()
+          client.sendall(f"screendump {screenshot}\n".encode())
+          response = read_prompt()
+          client.close()
+
+          if b"Error" in response or not os.path.isfile(screenshot):
+              raise RuntimeError(response.decode(errors="replace"))
+          if os.path.getsize(screenshot) < 10000:
+              raise RuntimeError("QEMU screenshot was unexpectedly small")
+          PY
+            convert "$ppm" -resize 1024x768 -strip -quality 78 "$image"
+            tesseract "$image" "${image%.jpg}" 2>/dev/null || true
+            echo "Captured $image"
+          }
+
+          reached_live_ui=0
+          for attempt in $(seq 1 12); do
+            sleep 30
+            if ! kill -0 "$qemu_pid" 2>/dev/null; then
+              echo "QEMU exited before the live desktop appeared." >&2
+              cat "$results/qemu.log" >&2
+              exit 1
+            fi
+
+            name="boot-$(printf '%02d' "$attempt")"
+            capture_screen "$name"
+            if grep -Eiq 'Applications|File Manager|Web Browser|Try Xubuntu|Install Xubuntu|Welcome to Xubuntu' "$results/screenshots/$name.txt"; then
+              echo "Xubuntu live UI detected in $name.jpg."
+              sleep 15
+              capture_screen live-desktop
+              reached_live_ui=1
+              break
+            fi
+          done
+
+          if [[ "$reached_live_ui" -ne 1 ]]; then
+            echo "The VM ran, but OCR did not recognize the Xubuntu live UI before the timeout." >&2
+            exit 1
+          fi
+
+      - name: Upload VM screenshots and logs
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: spaceship-lite-vm-screenshots-${{ github.run_id }}
+          path: ${{ runner.temp }}/spaceship-vm-results/
+          if-no-files-found: warn
+          compression-level: 6
+          retention-days: 7
