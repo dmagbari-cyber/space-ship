@@ -1,0 +1,42 @@
+name: Build SpaceShip Lite ISO
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - '.github/workflows/build-iso.yml'
+      - 'cubic/**'
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    name: Build bootable Xubuntu ISO
+    runs-on: ubuntu-24.04
+    timeout-minutes: 240
+
+    steps:
+      - name: Check out source
+        uses: actions/checkout@v4
+
+      - name: Install ISO build tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install --no-install-recommends -y \
+            curl \
+            squashfs-tools \
+            xorriso
+
+      - name: Build the customized ISO
+        run: sudo bash cubic/build-iso.sh "$RUNNER_TEMP" "$GITHUB_WORKSPACE"
+
+      - name: Upload the ISO artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: spaceship-lite-xubuntu-24.04.5-amd64
+          path: dist/*.iso
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 7
