@@ -220,17 +220,17 @@ PY
 printf 'Rebuilding a bootable ISO while replaying the original BIOS/UEFI boot setup...\n'
 xorriso -indev "$BASE_ISO" -outdev "$OUTPUT_ISO" \
   -boot_image any replay \
-  -rm_r "$SQUASHFS_ISO_PATH" \
+  -rm_r "$SQUASHFS_ISO_PATH" -- \
   -map "$CUSTOM_SQUASHFS" "$SQUASHFS_ISO_PATH" \
-  -rm_r "$MANIFEST_ISO_PATH" \
+  -rm_r "$MANIFEST_ISO_PATH" -- \
   -map "$MANIFEST_FILE" "$MANIFEST_ISO_PATH" \
-  -rm_r "$SIZE_ISO_PATH" \
+  -rm_r "$SIZE_ISO_PATH" -- \
   -map "$SIZE_FILE" "$SIZE_ISO_PATH" \
-  -rm_r "$FILESYSTEM_MANIFEST_ISO_PATH" \
+  -rm_r "$FILESYSTEM_MANIFEST_ISO_PATH" -- \
   -map "$FILESYSTEM_MANIFEST_FILE" "$FILESYSTEM_MANIFEST_ISO_PATH" \
-  -rm_r "$FILESYSTEM_SIZE_ISO_PATH" \
+  -rm_r "$FILESYSTEM_SIZE_ISO_PATH" -- \
   -map "$FILESYSTEM_SIZE_FILE" "$FILESYSTEM_SIZE_ISO_PATH" \
-  -rm_r /md5sum.txt \
+  -rm_r /md5sum.txt -- \
   -map "$MD5SUM_FILE" /md5sum.txt \
   -commit -end
 
