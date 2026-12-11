@@ -110,7 +110,12 @@ if [[ -e "$ROOTFS/etc/resolv.conf" || -L "$ROOTFS/etc/resolv.conf" ]]; then
 fi
 resolv_replaced=1
 rm -f -- "$ROOTFS/etc/resolv.conf"
-cp -a /etc/resolv.conf "$ROOTFS/etc/resolv.conf"
+resolver_source=/etc/resolv.conf
+if [[ -r /run/systemd/resolve/resolv.conf ]] \
+  && grep -Eq '^nameserver[[:space:]]+(127\.[^[:space:]]*|::1)([[:space:]]|$)' /etc/resolv.conf; then
+  resolver_source=/run/systemd/resolve/resolv.conf
+fi
+cp -L -- "$resolver_source" "$ROOTFS/etc/resolv.conf"
 
 if [[ -e "$ROOTFS/usr/sbin/policy-rc.d" || -L "$ROOTFS/usr/sbin/policy-rc.d" ]]; then
   cp -a "$ROOTFS/usr/sbin/policy-rc.d" "${WORK_DIR}/policy-rc.d.original"
